@@ -35,7 +35,7 @@ use crate::song::{MetaState, Song};
 use crate::ui::main_menu::library::{FORBIDDEN, check_folder_name, check_name};
 use crate::ui::main_menu::{MemoryLibrary, SongLibrary};
 use crate::ui::views::{Answer, Overlay};
-use crate::zip::Entry;[cite: 6]
+use crate::zip::Entry;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
@@ -88,7 +88,7 @@ pub use import::{
     Counts, IMPORT, NOT_NOW, NOTICE_TAG, import_into, import_notice, import_target_allowed,
 };
 #[cfg(not(target_arch = "wasm32"))]
-mod obb;[cite: 6]
+mod obb;
 
 /// The format version this app reads and writes. A file saved by a newer version asks before loading.
 pub use crate::song::FORMAT_VERSION;
@@ -108,7 +108,7 @@ pub const MAX_FILE_BYTES: u64 = if cfg!(target_arch = "wasm32") {
 pub const MAX_IMPORT_BYTES: u64 = 2560 << 20;
 /// Longer HEAD version strings are ignored, and versions compare at most this many dotted parts.
 const MAX_VERSION_LEN: usize = 64;
-const MAX_VERSION_PARTS: usize = 8;[cite: 6]
+const MAX_VERSION_PARTS: usize = 8;
 
 /// The message popup's titles.
 pub const OPEN_FAILED: &str = "Failed to open project file";
@@ -154,7 +154,7 @@ pub const SAVED: &str = "Saved!";
 pub const OVERWRITE: &str = "The file already exists";
 pub const OVERWRITE_TAG: &str = "project_files_overwrite";
 pub const REPLACE_FILES: &str = "Replace files";
-pub const KEEP_BOTH: &str = "Keep both";[cite: 6]
+pub const KEEP_BOTH: &str = "Keep both";
 
 /// What replaces the song ([`ProjectFiles::replace`]).
 #[derive(Clone, Debug, PartialEq)]
@@ -274,219 +274,6 @@ pub struct Codec {
 }
 
 impl Default for Codec {
-    fn default() -> Self {
-        Self {
-            read: |b| crate::flm::read_with_notices(b).map_err(|e| e.to_string()),
-            write: |s| crate::flm::write(s).map_err(|e| e.to_string()),
-        }
-    }
-}
-
-/// A finished [`FileProvider`] request. A cancelled dialog finishes with no event.
-#[derive(Clone, Debug, PartialEq)]
-pub enum FileEvent {
-    /// The user picked this file (on the web only its name) with these contents.
-    Opened(PathBuf, Vec<u8>),
-    /// The user picked this file, too large to read whole ([`MAX_FILE_BYTES`], up to [`MAX_IMPORT_BYTES`]) and of a
-    /// type a user folder takes: unread, at this path, for the import to copy ([`FileProvider::copy`]; a phone's
-    /// picker copy, the provider's own, moves). Or an archive that large, which streams from there (#128).
-    Picked(PathBuf),
-    /// Written to this path (on the web: downloaded under this name, a bare name that is taken to be in the folder
-    /// the save asked for).
-    Saved(PathBuf),
-    /// The user cancelled the save dialog of a save asked for at this path ([`FileProvider::save`] with `ask`): nothing
-    /// was written. Only the theme creator's export waits for it ([`ProjectFiles::export_theme`]).
-    SaveCancelled(PathBuf),
-    /// A request failed: the popup's title ([`OPEN_FAILED`], [`READ_FAILED`] or [`SAVE_FAILED`]) and what went
-    /// wrong where.
-    Failed(&'static str, String),
-    /// `Locate samples…` found these files (name, bytes) in the folder the user picked.
-    Located(Vec<(String, Vec<u8>)>),
-    /// `Import folder` picked a folder: each file in it or below, as its path from the folder's parent
-    /// (`Drums/Kit/Kick.wav`) and where the provider reads it (a path on the desktop, a document URI on Android).
-    Folder(Vec<(String, String)>),
-    /// A folder import's copy ([`FileProvider::copy`]) ended: `None` once every file is in, else why it stopped.
-    Copied(Option<String>),
-}
-
-/// Where project files come from and go to. Requests may finish later (the web reads files asynchronously, and the
-/// native open picker runs off the UI thread), so their outcome arrives through [`FileProvider::poll`]. A provider
-/// checks a file's extension against what was asked for ([`Pick::accept`]) before it reads it, and reads at most
-/// [`MAX_FILE_BYTES`].
-pub trait FileProvider {
-    /// Asks the user for a file to open, one whose extension is in `accept` (no dot, any case). Any other file
-    /// finishes with [`UNKNOWN_TYPE`], unread.
-    fn open(&mut self, accept: &'static [&'static str]);
-    /// Writes `bytes` to `path`, making its folder if there is none. With `ask`, `path` is only a suggestion (a file
-    /// name, maybe in a folder) and the user picks where; the dialog filters by the extension of `path`, and the
-    /// file keeps it.
-    fn save(&mut self, path: &Path, ask: bool, bytes: Vec<u8>);
-    /// The next finished request.
-    fn poll(&mut self) -> Option<FileEvent>;
-    /// Hands over the context, to repaint when a request finishes between frames. Called every frame.
-    fn attach(&mut self, _ctx: &Context) {}
-    /// Whether an open-file picker is already waiting for the user's answer.
-    fn opening(&self) -> bool {
-        false
-    }
-    /// Whether `path` names an existing file or folder. Always false where that cannot be known (the web).
-    fn exists(&self, path: &Path) -> bool;
-    /// Whether a save keeps its folder. False where a save is a download (the web), which keeps only the file name.
-    fn folders(&self) -> bool {
-        true
-    }
-    /// `Locate samples…`: asks for a folder and finishes with [`FileEvent::Located`], the files in it or below named one
-    /// of `names` (any case). A provider without folders does nothing.
-    fn locate(&mut self, _names: Vec<String>) {}
-    /// `Import folder`: asks for a folder and finishes with [`FileEvent::Folder`]. A provider without folders does
-    /// nothing.
-    fn open_folder(&mut self) {}
-    /// Copies a folder import's files, each from where [`FileEvent::Folder`] said to the user file it becomes, off the
-    /// UI thread, and finishes with [`FileEvent::Copied`].
-    fn copy(&mut self, _files: Vec<(String, PathBuf)>) {}
-    /// Send: `files`, just written, of the media type `mime`, to the system's share sheet (the desktop shows the first
-    /// in the file manager). Nothing where a save is a download (the web). An error says why it could not.
-    fn share(&mut self, _files: &[PathBuf], _mime: &str) -> Result<(), String> {
-        Ok(())
-    }
-}
-
-/// Open / save state: the song's file, the Save dialog and the message popup.
-pub struct ProjectFiles {
-    pub codec: Codec,
-    provider: Box<dyn FileProvider>,
-    /// The songs SONGS lists.
-    pub library: Box<dyn SongLibrary>,
-    /// Our own factory library: song templates under [`crate::content::ROOT`] are read from it, and the preset pickers
-    /// list it. Tests set a fake.
-    pub factory: &'static crate::content::Factory,
-    /// Keep a copy of every song opened or saved in `library` (the web's, in memory).
-    copies: bool,
-    /// The save under way: the path it asked for, its bytes for the library's copy (where it keeps copies), the
-    /// song as written (stamped), whose stamp the song takes once it is done, and whether it is a `Send`.
-    saving: Option<(PathBuf, Option<Vec<u8>>, Song, bool)>,
-    /// Counts the saves and copies: SONGS reads its folder again when it changes.
-    library_changes: u64,
-    /// The song's file. `None`: untitled, and `Ctrl+S` asks.
-    path: Option<PathBuf>,
-    /// The folder of the last song file opened or saved inside the songs folder. New names are made unique in it,
-    /// and the Save dialog starts there.
-    dir: Option<PathBuf>,
-    /// The Save dialog to open, with the file name it proposes, until [`Self::take_overlay`] hands it over.
-    dialog: Option<String>,
-    /// A message to show, until [`Self::take_overlay`] hands it over.
-    message: Option<Vec<String>>,
-    /// A project saved by a newer version, waiting for `Yes` / `Cancel` in the [`NEWER_TAG`] message.
-    pending: Option<(PathBuf, Vec<u8>)>,
-    /// What replaces the song once the [`DISCARD_TAG`] message is answered `Discard changes` or `Save`.
-    discarding: Option<Replace>,
-    /// The song-changed flag: set by [`Self::song_changed`],
-    /// cleared by [`Self::saved`].
-    changed: bool,
-    /// What replaces the song once the unsaved-changes question's `Save` is written.
-    after_save: Option<Replace>,
-    /// The folder open in the SONGS tab (`None`: its root). The app keeps it current.
-    pub songs_folder: Option<PathBuf>,
-    /// SETTINGS asked for `Restore demo songs`: the app runs it behind its loading screen and clears this
-    /// (`app/demo_restore.rs`).
-    pub restore_demos: bool,
-    /// The songs folder (`My Songs`). On the web, and in tests, the empty path: files have no folder there.
-    /// `None`: there is none (the desktop without a home folder).
-    root: Option<PathBuf>,
-    /// A flash to show (it may have several lines), until [`Self::take_flash`] hands it over.
-    flash: Option<String>,
-    /// What the open dialog was asked for, until its file arrives.
-    pick: Option<Pick>,
-    /// The user folder, which holds `My Presets` and `My Racks`: the songs folder's on the
-    /// desktop, the empty path on the web and in tests. `None`: there is none.
-    user: Option<PathBuf>,
-    /// What the preset dialog saves ([`Self::ask_preset`]), and the id of the channel it comes from.
-    preset: Option<(PresetSource, i32)>,
-    /// The preset dialog to open, with the file name it proposes, until [`Self::take_overlay`] hands it over.
-    preset_dialog: Option<String>,
-    /// The preset's typed name that is taken, while the [`OVERWRITE_TAG`] question waits.
-    overwrite: Option<String>,
-    /// The preset save under way: its path, and its bytes for the copy kept where `copies`.
-    preset_saving: Option<(PathBuf, Option<Vec<u8>>)>,
-    /// The module a module preset save under way names once written: its channel's id and its instance id.
-    preset_card: Option<(i32, i32)>,
-    /// A module took the name of the preset saved from it ([`Self::take_preset_named`]).
-    preset_named: bool,
-    /// The user files kept this session where `copies` (the web): the presets saved, at their paths below the user
-    /// folder (the empty path), what [`Self::user_files`] lists there and the preset pickers' file actions change.
-    user_copies: MemoryLibrary,
-    /// The export waiting for the [`OVERWRITE_TAG`] question.
-    export_asked: Option<export::Asked>,
-    /// The export that went ahead, until [`Self::take_export`] hands it over.
-    exported: Option<export::Export>,
-    /// The export file being written.
-    export_saving: Option<export::Export>,
-    /// The original content files the ZIP export under way left out, for its flash.
-    export_left_out: usize,
-    /// A split export's stem files being written.
-    stem_writes: export::StemWrites,
-    /// An archive's files, while `Import %d files?` waits for its answer ([`IMPORT_TAG`]).
-    importing: Option<Vec<Entry>>,
-    /// Issue #128: the archive the last [`Self::unzip_file`] listed from disk, too large to read whole.
-    #[cfg(not(target_arch = "wasm32"))]
-    streamed: Option<archive::OnDisk>,
-    /// The picked folder those files are from, if they are ([`Self::pick_folder`]).
-    folder: Option<archive::FolderImport>,
-    /// A folder import's summary while its copy runs.
-    copying: Option<Vec<String>>,
-    /// Where the audio file an `Import` asked for goes ([`Self::import_audio`]).
-    import_dir: Option<PathBuf>,
-    /// The archive import running on a worker ([`Self::import_archives`]).
-    #[cfg(not(target_arch = "wasm32"))]
-    import: Option<std::sync::mpsc::Receiver<import::Imported>>,
-    /// The archives whose import failed this session: tried again at the next start, or once replaced.
-    #[cfg(not(target_arch = "wasm32"))]
-    import_failed: std::collections::HashSet<import::Failed>,
-    /// The first-import notice this session.
-    #[cfg(not(target_arch = "wasm32"))]
-    import_notice: Option<import::Notice>,
-    /// The notice's `Import` was chosen, now or before: archives import without asking. The app keeps it in its
-    /// settings (`importNoticeAccepted`) and hands it over each frame.
-    pub import_accepted: bool,
-    /// A MIDI export runs each channel's notes through its note effects at this engine sample rate (`Apply note
-    /// effects`, [`crate::smf::smf_with`]); `None`: the raw notes. The Save dialog sets it before each export.
-    pub midi_note_effects: Option<f32>,
-    /// The Save dialog's `Send` (#72): the next [`Self::dialog_save`] or [`Self::export`] takes it, and shares what it
-    /// writes once written ([`FileProvider::share`]). The Save dialog sets it before each; [`Self::update`] drops one
-    /// not taken (a dialog that closed without writing).
-    pub send: bool,
-    /// The MIDI file `Import MIDI Tracks`' picker picked, until [`Self::take_midi_tracks`] hands it over.
-    midi_tracks: Option<MidiTracks>,
-    /// The last [`RECENT_STATE`] write, on its worker: the next waits for it, so the last load's lands last.
-    #[cfg(not(target_arch = "wasm32"))]
-    autosave: Option<std::thread::JoinHandle<()>>,
-    /// The song changed since the last frame ([`Self::keep_recent`]).
-    recent_touched: bool,
-    /// When the recent state takes the changes not written yet, if any ([`Self::keep_recent`]).
-    recent_due: Option<f64>,
-    /// The samples the last FLP open could not find, for `Locate samples…`.
-    missing: Vec<flp::Missing>,
-    /// The FLP summary with `Locate samples…` waits for its answer ([`LOCATE_TAG`]).
-    locate_asked: bool,
-    /// The render (its file, or its stems' folder) whose message waits for `Open My Tracks` / `OK`
-    /// ([`export::RENDERED_TAG`]), then for the app once it was `Open My Tracks` ([`Self::take_open_tracks`]).
-    rendered: Option<PathBuf>,
-    open_tracks: Option<PathBuf>,
-    /// Samples were located into the song ([`Self::take_relinked`]).
-    relinked: bool,
-    /// What the FLP export under way could not write, shown once it is saved.
-    export_notices: Vec<String>,
-    /// A file dropped on the window, until no dialog or message is open.
-    drop_waiting: Option<eframe::egui::DroppedFile>,
-    /// The theme file the theme creator's `Import` picked, until [`Self::take_theme_pick`] hands it over.
-    theme_pick: Option<(PathBuf, Vec<u8>)>,
-    /// The theme creator's `Export` is being written ([`Self::export_theme`]).
-    theme_export: bool,
-}
-
-/// With the platform's provider and library. On the desktop the library is the songs folder, and saving starts
-/// there.
-impl Default for ProjectFiles {
     fn default() -> Self {
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut files = Self::with_provider(platform_provider());
@@ -941,20 +728,20 @@ impl ProjectFiles {
     }
 
     fn imported(&self, path: PathBuf) -> PathBuf {
-    let (Some(ext), Some(dir)) = (path.extension(), path.parent()) else {
-        return path;
-    };
-    if !ext.eq_ignore_ascii_case("flp") {
-        return path;
-    }
-    let name = format!("{}.flm", stem(&path));
-    let target = dir.join(name);
-    match self.exists(&target) {
-        true => target,
-        false => path,
+        let (Some(ext), Some(dir)) = (path.extension(), path.parent()) else {
+            return path;
+        };
+        if !ext.eq_ignore_ascii_case("flp") {
+            return path;
+        }
+        let name = format!("{}.flm", stem(&path));
+        let target = dir.join(name);
+        match self.exists(&target) {
+            true => target,
+            false => path,
+        }
     }
 }
-
 
 pub(crate) fn read_limited(reader: impl Read, max: u64) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
@@ -1409,3 +1196,6 @@ mod wasm_persist {
 pub(crate) mod mem;
 #[cfg(test)]
 pub(crate) mod tests;
+```[cite: 10]
+
+Pégalo desde `let name = path.file_name().and_then(|n| n.to_str())` hasta el final[cite: 10], súbelo y corre el build de GitHub Actions. Si aparece algún otro detalle, avísame y lo revisamos.
