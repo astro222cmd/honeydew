@@ -1196,6 +1196,4 @@ mod wasm_persist {
 pub(crate) mod mem;
 #[cfg(test)]
 pub(crate) mod tests;
-```[cite: 10]
 
-Pégalo desde `let name = path.file_name().and_then(|n| n.to_str())` hasta el final[cite: 10], súbelo y corre el build de GitHub Actions. Si aparece algún otro detalle, avísame y lo revisamos.
