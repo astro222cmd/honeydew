@@ -35,7 +35,7 @@ use crate::song::{MetaState, Song};
 use crate::ui::main_menu::library::{FORBIDDEN, check_folder_name, check_name};
 use crate::ui::main_menu::{MemoryLibrary, SongLibrary};
 use crate::ui::views::{Answer, Overlay};
-use crate::zip::Entry;
+use crate::zip::Entry;[cite: 6]
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
@@ -88,7 +88,7 @@ pub use import::{
     Counts, IMPORT, NOT_NOW, NOTICE_TAG, import_into, import_notice, import_target_allowed,
 };
 #[cfg(not(target_arch = "wasm32"))]
-mod obb;
+mod obb;[cite: 6]
 
 /// The format version this app reads and writes. A file saved by a newer version asks before loading.
 pub use crate::song::FORMAT_VERSION;
@@ -108,7 +108,7 @@ pub const MAX_FILE_BYTES: u64 = if cfg!(target_arch = "wasm32") {
 pub const MAX_IMPORT_BYTES: u64 = 2560 << 20;
 /// Longer HEAD version strings are ignored, and versions compare at most this many dotted parts.
 const MAX_VERSION_LEN: usize = 64;
-const MAX_VERSION_PARTS: usize = 8;
+const MAX_VERSION_PARTS: usize = 8;[cite: 6]
 
 /// The message popup's titles.
 pub const OPEN_FAILED: &str = "Failed to open project file";
@@ -154,7 +154,7 @@ pub const SAVED: &str = "Saved!";
 pub const OVERWRITE: &str = "The file already exists";
 pub const OVERWRITE_TAG: &str = "project_files_overwrite";
 pub const REPLACE_FILES: &str = "Replace files";
-pub const KEEP_BOTH: &str = "Keep both";
+pub const KEEP_BOTH: &str = "Keep both";[cite: 6]
 
 /// What replaces the song ([`ProjectFiles::replace`]).
 #[derive(Clone, Debug, PartialEq)]
@@ -502,9 +502,6 @@ impl Default for ProjectFiles {
                 .map(Path::to_owned);
             files.library = Box::new(library);
             files.copies = false;
-            // At start (not in tests, which must not touch the user's folder): the user folder's own folders, the
-            // Original Content folder, and GMSynth's waveshapes from it before any GMSynth is built (`content`,
-            // `picks`).
             #[cfg(not(test))]
             {
                 if let Some(Err(err)) = files.user.as_deref().map(make_user_folders) {
@@ -525,7 +522,7 @@ impl Default for ProjectFiles {
 impl ProjectFiles {
     /// With `provider`, and an in-memory library that keeps a copy of every song opened or saved (as on the web).
     pub fn with_provider(provider: Box<dyn FileProvider>) -> Self {
-        Self {
+        let mut files = Self {
             codec: Codec::default(),
             provider,
             library: Box::<MemoryLibrary>::default(),
@@ -588,21 +585,20 @@ impl ProjectFiles {
             drop_waiting: None,
             theme_pick: None,
             theme_export: false,
-        }
+        };
+        #[cfg(target_arch = "wasm32")]
+        wasm_persist::restore_all(&mut files);
+        files
     }
 
-    /// Asks for a project to open; [`ProjectFiles::update`] returns it once it is read.
     pub fn open(&mut self) {
         self.open_pick(Pick::Song);
     }
 
-    /// The MIDI file [`Self::midi_picked`] took, once.
     pub fn take_midi_tracks(&mut self) -> Option<MidiTracks> {
         self.midi_tracks.take()
     }
 
-    /// The file `Import MIDI Tracks`' picker (`ui::views::midi_picker`) read for the channel with id `channel`:
-    /// scanned for [`Self::take_midi_tracks`], or `Could not load MIDI file. It may be corrupted.` with the detail.
     pub(crate) fn midi_picked(&mut self, channel: i32, read: std::io::Result<Vec<u8>>) {
         use crate::smf::import::{LOAD_FAILED, scan};
         let bytes = match read {
@@ -629,23 +625,14 @@ impl ProjectFiles {
         self.provider.open(pick.accept());
     }
 
-    /// The song has unsaved changes: the song-changed flag is set ([`Self::song_changed`]). The prompt checks only the
-    /// flag, whatever the song holds.
     pub fn modified(&self) -> bool {
         self.changed
     }
 
-    /// Sets the song-changed flag: an undo step saved, an undo or
-    /// redo, a param control's value change, a preset pick, a drum strip's new `Stretch` ratio, a recorded take. A save,
-    /// a new song and a load clear it. The recent state takes the change once the edits settle ([`Self::keep_recent`]).
     pub fn song_changed(&mut self) {
         (self.changed, self.recent_touched) = (true, true);
     }
 
-    /// Replaces the song with `what`; when it has unsaved changes ([`Self::modified`]), only once the [`DISCARD_TAG`]
-    /// question is answered `Discard changes`, or `Save` and the song is saved (through [`Self::update`]). Returns the
-    /// new song when it is ready now, for the caller to replace the current one with; a picked file, a question or an
-    /// error comes through [`Self::update`] and [`Self::take_overlay`] after the frame.
     pub fn replace(&mut self, what: Replace) -> Option<Song> {
         if self.modified() {
             self.message = Some(vec![UNSAVED.into()]);
@@ -668,12 +655,6 @@ impl ProjectFiles {
         }
     }
 
-    /// The recent state: the whole song is written to [`RECENT_STATE`] in the user root after every load and save,
-    /// and once edits settle ([`Self::keep_recent`]), encoded and written whole ([`replace_file`]) on a worker, as a big
-    /// song takes a while; each write waits for the one before, so the last lands last. Before the project it holds
-    /// whether the song had unsaved changes and its file's path ([`RECENT_HEAD`]), which a start restores
-    /// ([`Self::restore_recent`]). Only on disk: where the session keeps copies (the web) there is none. A failure is
-    /// logged.
     fn autosave(&mut self, song: Song) {
         (self.recent_touched, self.recent_due) = (false, None);
         #[cfg(not(target_arch = "wasm32"))]
@@ -709,8 +690,6 @@ impl ProjectFiles {
         let _ = song;
     }
 
-    /// Where the recent state goes: [`RECENT_STATE`] in the user root, on disk only. Tests write into temp folders
-    /// only, never the user's.
     fn recent_path(&self) -> Option<PathBuf> {
         let allowed =
             |u: &&Path| u.is_absolute() && (cfg!(not(test)) || u.starts_with(std::env::temp_dir()));
@@ -718,11 +697,6 @@ impl ProjectFiles {
         Some(user.filter(|_| !self.copies)?.join(RECENT_STATE))
     }
 
-    /// The recent state follows the song's edits ([`Self::song_changed`]), at the end of every frame at `now`
-    /// (seconds): it is written once they settle, [`AUTOSAVE_SECS`] after the last one and not while the write before
-    /// is still under way, so a drag's many changes make one write; at once when `leaving` (the app leaves the screen:
-    /// a focus loss, a close, Android's `onPause`, iOS's resign-active). Nothing is written while nothing changed.
-    /// Returns how long until it is due, for a repaint then.
     pub fn keep_recent(&mut self, song: &Song, now: f64, leaving: bool) -> Option<f64> {
         if std::mem::take(&mut self.recent_touched) && self.recent_path().is_some() {
             self.recent_due = Some(now + AUTOSAVE_SECS);
@@ -734,7 +708,6 @@ impl ProjectFiles {
         let busy = false;
         if leaving || now >= due && !busy {
             let mut song = song.clone();
-            // As a save writes them ([`stamped`]).
             crate::plugins::store_states(&mut song);
             self.autosave(song);
             return None;
@@ -742,15 +715,11 @@ impl ProjectFiles {
         Some((due - now).max(0.25))
     }
 
-    /// [`RECENT_STATE`] when the song it holds had unsaved changes (the app left without a save), for
-    /// [`Self::restore_recent`].
     pub fn unsaved_recent(&self) -> Option<Vec<u8>> {
         let state = std::fs::read(self.recent_path()?).ok()?;
         recent_parts(&state)?.0.then_some(state)
     }
 
-    /// The song [`Self::unsaved_recent`] holds, as the app left it (#72): its file's path again, and its changes still
-    /// unsaved (the song-changed flag set), so that its file stays as saved until a save. `None` when it does not read.
     pub fn restore_recent(&mut self, state: &[u8]) -> Option<Song> {
         let (_, path, project) = recent_parts(state)?;
         let (mut song, _) = (self.codec.read)(project).ok()?;
@@ -769,7 +738,6 @@ impl ProjectFiles {
         Some(song)
     }
 
-    /// Waits for the [`RECENT_STATE`] write under way (at exit, before the process ends).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn join_autosave(&mut self) {
         if let Some(worker) = self.autosave.take() {
@@ -777,15 +745,10 @@ impl ProjectFiles {
         }
     }
 
-    /// The song is saved, opened or new: the song-changed flag is clear. Also for a caller that knows it is (tests and
-    /// render harnesses that set a song up).
     pub(crate) fn saved(&mut self) {
         self.changed = false;
     }
 
-    /// Opens the library's song at `path` (a SONGS row) as a picked file opens, or a song template, which can be in
-    /// our factory ([`Replace::Template`]); what it has to show (an error, the newer-version question) shows after
-    /// the frame, and a newer project loads through [`Self::update`] once answered.
     fn open_song(&mut self, path: PathBuf) -> Option<Song> {
         if self.streams(&path) {
             return self.opened(path, Vec::new());
@@ -803,8 +766,6 @@ impl ProjectFiles {
         }
     }
 
-    /// A new, empty song, created now, with `options` (TDIV and tempo) if given: untitled, so that the next
-    /// save asks for its name.
     fn new_song(&mut self, options: Option<crate::ui::song_options::SongOptions>) -> Song {
         self.path = None;
         let mut song = Song::default();
@@ -813,18 +774,11 @@ impl ProjectFiles {
         }
         song.file.meta.created = created_now();
         self.saved();
-        // Not written at once: at the app's start the recent state is still to be restored.
         self.recent_touched = true;
         song
     }
 
-    /// A file action moved `from` (a file or a folder) to `to`, or deleted it (`None`): SONGS', or a preset picker's,
-    /// which forwards its moves the same way. The song's file and folder follow, so a save never writes where another
-    /// file may now be. A song whose file was renamed takes the new name as its title (unless a title was typed since),
-    /// which is no unsaved change; one whose file was deleted has none, so its next save asks, and new names then go
-    /// into the songs folder.
     pub fn path_moved(&mut self, song: &mut Song, from: &Path, to: Option<&Path>) {
-        // `None`: not `from` or inside it. `Some(None)`: deleted.
         let follow = |path: &Path| {
             let rest = path.strip_prefix(from).ok()?;
             Some(to.map(|to| match rest.as_os_str().is_empty() {
@@ -850,38 +804,28 @@ impl ProjectFiles {
         }
     }
 
-    /// The flash to show (`Saved!`), once.
     pub fn take_flash(&mut self) -> Option<String> {
         self.flash.take()
     }
 
-    /// Asks for a flash from outside the files: the Modules browser's `Cannot paste module`. `\n` starts a new
-    /// line (`Render complete\nSaved to: <path>`).
     pub fn flash(&mut self, text: impl Into<String>) {
         self.flash = Some(text.into());
     }
 
-    /// The song's file when it is a song (`.flm`), which the next start opens again: none for an
-    /// untitled song, or one from an archive or a MIDI file.
     pub fn song_file(&self) -> Option<&Path> {
         (self.path.as_deref()).filter(|p| file_kind(p) == Some(FileKind::Song))
     }
 
-    /// Changes with every save and every copy kept in the library.
     pub fn library_changes(&self) -> u64 {
         self.library_changes
     }
 
-    /// `Restore demo songs`' copy: our demo songs over the library's ([`crate::content::restore_demo_songs`]), a
-    /// change SONGS reads its folder again for.
     pub fn restore_demo_songs(&mut self) -> std::io::Result<()> {
         crate::content::restore_demo_songs(&mut *self.library, true)?;
         self.library_changes += 1;
         Ok(())
     }
 
-    /// Keeps a copy of a song opened or saved at `path` in the library, where it keeps copies: in its own folder
-    /// when that is one of the library's (a song SONGS opened or moved), else in the root.
     fn keep(&mut self, path: &Path, bytes: &[u8]) {
         let name = path.file_name().and_then(|n| n.to_str());
         let folder = path.parent().filter(|f| self.library.exists(f));
@@ -894,11 +838,11 @@ impl ProjectFiles {
             .is_ok()
         {
             self.library_changes += 1;
+            #[cfg(target_arch = "wasm32")]
+            wasm_persist::save_all(self);
         }
     }
 
-    /// Quick save (`Ctrl+S`, PROJECT `Save`, a swipe on SONGS `Save`): [`Self::quick_save`], or the Save dialog when
-    /// the song is untitled.
     pub fn save(&mut self, song: &Song) {
         match self.path {
             Some(_) => self.quick_save(song),
@@ -906,13 +850,10 @@ impl ProjectFiles {
         }
     }
 
-    /// `Save New`: the Save dialog, with the title (or `New Song (n)`) as the name, whether the song has a file or
-    /// not.
     pub fn save_as(&mut self, song: &Song) {
         self.dialog = Some(self.proposed_name(song));
     }
 
-    /// The file name a Save dialog proposes for `song`: its title, or `New Song (n)` for an untitled one.
     pub fn proposed_name(&self, song: &Song) -> String {
         match song.title.trim() {
             "" => self.new_song_name(),
@@ -920,17 +861,14 @@ impl ProjectFiles {
         }
     }
 
-    /// `New Song`, or `New Song (n)` with the smallest n ≥ 1 that is free in the song folder.
     fn new_song_name(&self) -> String {
         self.free_name(self.dir.as_deref(), NEW_SONG, "flm", None)
     }
 
-    /// `base`, or `base (n)` with the smallest n ≥ 1, whose `.ext` in `dir` is no file other than `own`.
     fn free_name(&self, dir: Option<&Path>, base: &str, ext: &str, own: Option<&Path>) -> String {
         self.free_name_from(1, dir, base, ext, own)
     }
 
-    /// [`Self::free_name`] with the smallest n ≥ `first`.
     fn free_name_from(
         &self,
         first: usize,
@@ -949,19 +887,15 @@ impl ProjectFiles {
             .expect("an unbounded range has a free number")
     }
 
-    /// A file is at `file`: on disk, or (on the web) a song or preset this session keeps there. The web's provider
-    /// cannot tell: the downloads folder cannot be listed.
     fn taken(&self, file: &Path) -> bool {
         self.provider.exists(file)
             || self.copies && (self.library.exists(file) || self.user_copies.exists(file))
             || self.folder.as_ref().is_some_and(|f| f.takes(file))
     }
 
-    /// Writes `song` to `path` (with `ask`, where the user picks), and with `send` shares the file once written.
     fn write(&mut self, song: &Song, path: &Path, ask: bool, send: bool) {
         let stamped = stamped(song, stem(path));
         match (self.codec.write)(&stamped) {
-            // What could never be opened again is not saved (on the web, a download past its 128 MiB).
             Ok(bytes) if bytes.len() as u64 > MAX_FILE_BYTES => self.save_failed(too_large()),
             Ok(bytes) => {
                 let copy = self.copies.then(|| bytes.clone());
@@ -972,8 +906,6 @@ impl ProjectFiles {
         }
     }
 
-    /// A save failed: the message, with [`SAVE_FILE_FAILED`] and the action dropped when it was the
-    /// unsaved-changes question's `Save`.
     fn save_failed(&mut self, detail: String) {
         let title = match self.after_save.take() {
             Some(_) => SAVE_FILE_FAILED,
@@ -982,17 +914,11 @@ impl ProjectFiles {
         self.fail(title, detail);
     }
 
-    /// The unsaved-changes question's `Save`: a [`Self::quick_save`] that never asks, then
-    /// `what` once it is written.
     fn save_then(&mut self, song: &Song, what: Replace) {
         self.after_save = Some(what);
         self.quick_save(song);
     }
 
-    /// Every quick save writes here, never asking: into the song's
-    /// folder if it is inside the songs folder, else the one open in SONGS (if inside), else the songs folder, so a
-    /// file opened from elsewhere is never written over. The name is the title (or, when that is no song file name,
-    /// the file's or `New Song`), made free: a quick save never writes over another song.
     fn quick_save(&mut self, song: &Song) {
         let own = self.path.clone();
         let folder = own
@@ -1014,591 +940,22 @@ impl ProjectFiles {
         self.write(song, &folder.join(format!("{name}.flm")), false, false);
     }
 
-    /// A picked file's path. On the web, where it is kept in the library under its name ([`Self::keep`]), a name the
-    /// session already keeps takes a free `name (n)`, so an import never replaces a song.
     fn imported(&self, path: PathBuf) -> PathBuf {
-        let (Some(ext), Some(dir)) = (path.extension(), path.parent()) else {
-            return path;
-        };
-        if !self.copies || !self.library.exists(&path) {
-            return path;
-        }
-        let ext = ext.to_string_lossy();
-        dir.join(format!(
-            "{}.{ext}",
-            self.free_name(Some(dir), &stem(&path), &ext, None)
-        ))
+    let (Some(ext), Some(dir)) = (path.extension(), path.parent()) else {
+        return path;
+    };
+    if !ext.eq_ignore_ascii_case("flp") {
+        return path;
     }
-
-    /// Issue #128 (a Honeydew change): `path` is an archive on disk too large to read whole ([`MAX_FILE_BYTES`]), which
-    /// opens streamed from there ([`Self::unzip_file`]). Never where the session keeps copies (the web).
-    fn streams(&self, path: &Path) -> bool {
-        !self.copies
-            && file_kind(path) == Some(FileKind::Archive)
-            && std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_FILE_BYTES)
-    }
-
-    /// `path` is inside the songs folder, and not in the bin (the web's root, the empty path, holds it); anything is
-    /// when there is none.
-    fn inside(&self, path: &Path) -> bool {
-        self.root
-            .as_deref()
-            .is_none_or(|root| path.starts_with(root))
-            && !(self.library.trash()).is_some_and(|trash| path.starts_with(trash))
-    }
-
-    /// The song's file is now `path`. Its folder is where new names go only when it is inside the songs folder.
-    fn set_path(&mut self, path: PathBuf) {
-        if let Some(dir) = path.parent().filter(|d| self.inside(d)) {
-            self.dir = Some(dir.to_owned());
-        }
-        self.path = Some(path);
-    }
-
-    fn fail(&mut self, title: &str, detail: String) {
-        self.message = Some(vec![title.into(), detail]);
-    }
-
-    /// `Send`: `files`, just written, to the system's share sheet ([`FileProvider::share`]); one that cannot says why.
-    fn share(&mut self, files: &[PathBuf]) {
-        if let Err(err) = self.provider.share(files, mime(files)) {
-            self.message = Some(vec![err]);
-        }
-    }
-
-    /// `event` finishes the write of `path`: its `Saved` (on the web, of a file of its name), or a failed write that
-    /// names it, or any failed write while no song save waits.
-    fn finishes(&self, path: &Path, event: &FileEvent) -> bool {
-        let name = path.file_name().map(Path::new);
-        let ours = |p: &Path| p == path || (p.parent() == Some(Path::new("")) && Some(p) == name);
-        match event {
-            FileEvent::Saved(p) => ours(p),
-            FileEvent::Failed(SAVE_FAILED, detail) => {
-                self.saving.is_none()
-                    || detail
-                        .split_once(": ")
-                        .is_some_and(|(p, _)| ours(Path::new(p)))
-            }
-            _ => false,
-        }
-    }
-
-    /// Handles the finished requests. Returns the song opened, if any; a save renames `song` after its file.
-    fn poll(&mut self, song: &mut Song) -> Option<Song> {
-        let mut opened = None;
-        while let Some(event) = self.provider.poll() {
-            match event {
-                event if self.is_preset_event(&event) => self.preset_done(event, song),
-                event if self.is_export_event(&event) => self.export_done(event),
-                event if self.is_theme_export(&event) => self.theme_exported(event),
-                FileEvent::Opened(path, bytes) => {
-                    opened = match self.pick.take() {
-                        Some(Pick::Sample | Pick::Midi | Pick::Program) => {
-                            self.audio_imported(&path, bytes);
-                            None
-                        }
-                        Some(Pick::Theme) => {
-                            self.theme_pick = Some((path, bytes));
-                            None
-                        }
-                        Some(Pick::Song) | None => {
-                            let path = self.imported(path);
-                            self.opened(path, bytes)
-                        }
-                    }
-                    .or(opened);
-                }
-                FileEvent::Saved(mut path) => {
-                    let mut send = false;
-                    if let Some((asked, copy, stamped, sending)) = self.saving.take() {
-                        send = sending;
-                        if let Some(bytes) = copy {
-                            // The web reports only the name it downloaded under: in the library, the song is where
-                            // the save asked (its own folder).
-                            if path.parent() == Some(Path::new("")) {
-                                path = asked.with_file_name(path);
-                            }
-                            self.keep(&path, &bytes);
-                        }
-                        // The stamp written (dates, version, GUIDs) and the Tuners as saved; the rest is the song as
-                        // it was then.
-                        song.keep_unedited(&stamped);
-                        tuner_inputs_off(song);
-                    }
-                    // The save may have gone into the songs folder.
-                    self.library_changes += 1;
-                    song.title = stem(&path);
-                    // ponytail: an edit made between the write and this event counts as saved; the native and
-                    // web providers answer within the frame that writes.
-                    self.saved();
-                    if send {
-                        self.share(std::slice::from_ref(&path));
-                    }
-                    self.set_path(path);
-                    self.autosave(song.clone());
-                    // Every song save flashes, a quick save too (issue #44: a resave showed nothing).
-                    self.flash = Some(SAVED.into());
-                    if let Some(what) = self.after_save.take() {
-                        opened = self.replace_now(what).or(opened);
-                    }
-                }
-                FileEvent::Failed(SAVE_FAILED, err) => {
-                    self.saving = None;
-                    self.save_failed(err);
-                }
-                FileEvent::Failed(title, err)
-                    if matches!(self.pick, Some(Pick::Sample | Pick::Midi | Pick::Program)) =>
-                {
-                    self.import_failed(title, err);
-                }
-                FileEvent::Failed(title, err) => self.fail(title, err),
-                FileEvent::Located(files) => self.located(song, files),
-                FileEvent::Folder(files) => self.folder_picked(files),
-                FileEvent::Copied(error) => self.folder_copied(error),
-                // Issue #128: an archive too large to read whole opens streamed from disk.
-                FileEvent::Picked(path) if self.streams(&path) => {
-                    self.pick = None;
-                    opened = self.opened(path, Vec::new()).or(opened);
-                }
-                FileEvent::Picked(path) => self.import_unread(path),
-                FileEvent::SaveCancelled(_) => {}
-            }
-        }
-        opened
-    }
-
-    /// Checks the file type and version, then loads it; a newer version asks first. `.mid` opens as a new song
-    /// ([`Self::open_midi`]). Of a `.zip`, its one song is checked and loaded; an archive without exactly one asks to
-    /// import its files instead (`archive`). A file a user folder takes (a sample, a SoundFont) goes there as an
-    /// archive's would, and the song stays (#72).
-    fn opened(&mut self, path: PathBuf, bytes: Vec<u8>) -> Option<Song> {
-        // The providers check first; this keeps a provider that does not from loading anything.
-        let mut entries = match file_kind(&path) {
-            Some(FileKind::Song | FileKind::Template) => None,
-            Some(FileKind::Midi) => return self.open_midi(&path, &bytes),
-            Some(FileKind::Flp) => return self.open_flp(&path, &bytes, None),
-            Some(FileKind::Archive) => Some(self.unzip_file(&path, &bytes)?),
-            // By its name, as `native::open_path` checks it: a hidden folder above a pick is no archive junk.
-            None if samples::import_folder(Path::new(path.file_name().unwrap_or_default()))
-                .is_some() =>
-            {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                let entry = Entry {
-                    path: name.into_owned(),
-                    data: bytes,
-                };
-                self.import_files(vec![entry]);
-                return None;
-            }
-            None => {
-                self.message = Some(vec![UNKNOWN_TYPE.into()]);
-                return None;
-            }
-        };
-        // An archive of an FL Studio project and its samples (FL's zipped loop package, our FLP export).
-        if let Some(all) = entries
-            .as_deref()
-            .filter(|all| archive::the_song(all).is_none())
-        {
-            let flp = |e: &&Entry| file_kind(Path::new(&e.path)) == Some(FileKind::Flp);
-            let mut projects = all.iter().filter(flp);
-            if let (Some(project), None) = (projects.next(), projects.next()) {
-                let project = self.data_of(project);
-                let project = project
-                    .map_err(|err| self.fail(DECOMPRESS_FAILED, err))
-                    .ok()?;
-                return self.open_flp(&path, &project, Some(all));
-            }
-        }
-        if let Some(entries) = entries.take_if(|all| archive::the_song(all).is_none()) {
-            self.ask_import(entries);
-            #[cfg(not(target_arch = "wasm32"))]
-            self.stream_import();
-            return None;
-        }
-        let song = match &entries {
-            Some(all) => self.data_of(&all[archive::the_song(all)?]),
-            None => Ok(Cow::Borrowed(&bytes[..])),
-        };
-        let song = song.map_err(|err| self.fail(DECOMPRESS_FAILED, err)).ok()?;
-        if song.starts_with(FLM2_MAGIC) {
-            self.fail(LOAD_FAILED, FLM2_UNSUPPORTED.into());
-            return None;
-        }
-        if let Some(version) = saved_version(&song).filter(|v| newer(v, FORMAT_VERSION)) {
-            self.message = Some(vec![
-                // The file's version is its format's; the app names its own version.
-                format!(
-                    "This project was saved in a newer format ({version}) than {} {} can read,",
-                    crate::APP_NAME,
-                    crate::ui::main_menu::version()
-                ),
-                "and will probably not load correctly.".into(),
-                "Do you want to continue loading this project anyway?".into(),
-            ]);
-            self.pending = Some((path, bytes));
-            return None;
-        }
-        self.load_from(path, &song, entries.as_deref())
-    }
-
-    /// Loads the file `bytes` of `path` once [`Self::opened`] checked it: a song or template, or an archive whose one
-    /// song is read again (the newer-version question waits with the archive's bytes).
-    fn load(&mut self, path: PathBuf, bytes: &[u8]) -> Option<Song> {
-        if file_kind(&path) != Some(FileKind::Archive) {
-            return self.load_from(path, bytes, None);
-        }
-        let entries = self.unzip_file(&path, bytes)?;
-        let song = self.data_of(&entries[archive::the_song(&entries)?]);
-        let song = song.map_err(|err| self.fail(DECOMPRESS_FAILED, err)).ok()?;
-        self.load_from(path, &song, Some(&entries))
-    }
-
-    /// `.flm` keeps its path (a quick save of one outside the songs folder goes into it, [`Self::quick_save`]); a
-    /// `.songtmpl` opens as an untitled `New Song (n)`. An archive's song (`bytes`, one of `entries`,
-    /// The archive's files) opens once they are extracted, its paths leading to them, with the `.zip` as its path.
-    /// The title is the file name.
-    fn load_from(
-        &mut self,
-        path: PathBuf,
-        bytes: &[u8],
-        entries: Option<&[Entry]>,
-    ) -> Option<Song> {
-        let template = file_kind(&path) == Some(FileKind::Template);
-        // The app needs the master channel (a song without channels fails to load); this is the trust boundary.
-        let read =
-            (self.codec.read)(bytes).and_then(|(song, notices)| match song.channels.is_empty() {
-                true => Err("The song has no channels.".to_owned()),
-                false => Ok((song, notices)),
-            });
-        match read {
-            Ok((mut song, mut notices)) => {
-                // An archive's files are extracted, and its song's paths lead there: nothing opens without
-                // them. Before the DW programs load, which read them.
-                if let Some(entries) = entries {
-                    match self.extract(&path, entries) {
-                        Ok((dir, binned)) => {
-                            if binned {
-                                self.flash = Some(archive::earlier_in_bin(&dir));
-                            }
-                            self.relink_to(&mut song, &dir);
-                        }
-                        Err(err) => {
-                            self.fail(DECOMPRESS_FAILED, err);
-                            return None;
-                        }
-                    }
-                } else if let Some(dir) = self.extracted_dir(&path) {
-                    // Issue #157: a song in an archive's extracted folder (SONGS lists them) finds the archive's
-                    // files as the archive's song does.
-                    self.relink_to(&mut song, &dir);
-                } else {
-                    // Issue #168: a Lemon plugin's file that is not where the song has it is looked for beside it.
-                    self.relink_plugin_files(&mut song, None, path.parent());
-                }
-                // Each DW Sampler's program loads now, with its files.
-                crate::panels::cstm::load_dw_programs(
-                    &mut song,
-                    &crate::sample_cache::reader(self),
-                );
-                if template {
-                    // A new song, created now and never saved, with GUIDs no other song from the
-                    // template has.
-                    song.title = self.new_song_name();
-                    song.new_guids();
-                    song.file.meta.created = created_now();
-                    song.file.meta.modified = MetaState::default().modified;
-                    // And no project versions of the template's.
-                    song.file.versions = Default::default();
-                    self.path = None;
-                } else {
-                    // The library keeps songs; an archive's song is no file of its own.
-                    if entries.is_none() {
-                        self.keep(&path, bytes);
-                    }
-                    song.title = stem(&path);
-                    self.set_path(path);
-                }
-                cap_notices(&mut notices);
-                if let Some(first) = notices.first_mut() {
-                    *first = format!("Details: {first}");
-                }
-                self.message = (!notices.is_empty()).then(|| {
-                    CORRUPTED
-                        .map(String::from)
-                        .into_iter()
-                        .chain(notices)
-                        .collect()
-                });
-                self.saved();
-                self.autosave(song.clone());
-                Some(song)
-            }
-            Err(err) => {
-                self.fail(LOAD_FAILED, err);
-                None
-            }
-        }
-    }
-
-    /// A file dropped on the window: a project file ([`file_kind`]) is read (the web hands its bytes, the desktop its
-    /// path) and replaces the song as a picked one; any other file is left alone.
-    fn dropped(&mut self, file: eframe::egui::DroppedFile) -> Option<Song> {
-        let path = file
-            .path
-            .clone()
-            .unwrap_or_else(|| PathBuf::from(&file.name));
-        file_kind(&path)?;
-        let bytes = match (file.bytes, &file.path) {
-            (Some(bytes), _) => bytes.to_vec(),
-            (None, Some(at)) if self.streams(at) => Vec::new(),
-            #[cfg(not(target_arch = "wasm32"))]
-            (None, Some(at)) => match std::fs::File::open(at).map_err(|e| e.to_string()) {
-                Ok(f) => match read_file_limited(f, MAX_FILE_BYTES) {
-                    Ok(bytes) => bytes,
-                    Err(err) => {
-                        self.fail(READ_FAILED, format!("{}: {err}", at.display()));
-                        return None;
-                    }
-                },
-                Err(err) => {
-                    self.fail(READ_FAILED, format!("{}: {err}", at.display()));
-                    return None;
-                }
-            },
-            _ => return None,
-        };
-        let path = self.imported(path);
-        self.replace(Replace::Dropped(path, bytes))
-    }
-
-    /// `.mid` opens as a new song: the master channel, then every MIDI channel
-    /// imported with Split on, Import automation on and Only supported off, at the file's tempo. It is untitled, so its
-    /// first save asks, and titled after the file. A file that does not read changes nothing.
-    fn open_midi(&mut self, path: &Path, bytes: &[u8]) -> Option<Song> {
-        use crate::smf::import::{ImportOpts, LOAD_FAILED, import};
-        let mut song = Song::default();
-        let as_song = &ImportOpts::OPEN_AS_SONG;
-        let imported = match import(&mut song, 0, bytes, as_song, true, self.factory) {
-            Ok(imported) => imported,
-            Err(err) => {
-                self.fail(LOAD_FAILED, err);
-                return None;
-            }
-        };
-        crate::panels::cstm::load_dw_programs(&mut song, &crate::sample_cache::reader(self));
-        self.message = stand_ins(imported.notices);
-        song.title = stem(path);
-        song.file.meta.created = created_now();
-        self.path = None;
-        self.saved();
-        self.autosave(song.clone());
-        Some(song)
-    }
-
-    /// `SAVE` in the Save dialog with the file name `name`: checks it, then asks where to save `<name>.flm`,
-    /// starting in the song folder. Returns whether the dialog closes: a bad name keeps it open (behind the
-    /// message), an empty one does nothing.
-    pub fn dialog_save(&mut self, song: &Song, name: &str) -> bool {
-        let send = std::mem::take(&mut self.send);
-        let Some(name) = self.typed_name(name, "flm") else {
-            return false;
-        };
-        // Without a system save dialog (web and phones), keep other songs under the name and take a free name.
-        let name = match self.copies || cfg!(mobile) {
-            true => {
-                let dir = self.dir.as_deref().unwrap_or(Path::new(""));
-                self.free_name(Some(dir), &name, "flm", self.path.as_deref())
-            }
-            false => name,
-        };
-        let file = format!("{name}.flm");
-        let path = self
-            .dir
-            .as_ref()
-            .map_or_else(|| file.clone().into(), |d| d.join(&file));
-        self.write(song, &path, true, send);
-        true
-    }
-
-    /// The name typed in a save dialog, without a `.ext` ending (any case), if it makes a file name. `None` for an empty
-    /// one, and for a bad one, whose message then shows.
-    pub(crate) fn typed_name(&mut self, name: &str, ext: &str) -> Option<String> {
-        let name = strip_ext(name.trim(), ext).to_owned();
-        if name.is_empty() {
-            return None;
-        }
-        if let Some(c) = name.chars().find(|&c| FORBIDDEN.contains(c)) {
-            self.message = Some(vec![format!("Symbol '{c}' is not allowed in a file name.")]);
-            return None;
-        }
-        if check_folder_name(&format!("{name}.{ext}")).is_err() {
-            self.message = Some(vec![format!("'{name}' is not allowed as a file name.")]);
-            return None;
-        }
-        Some(name)
-    }
-
-    /// The overlay to open, once: the Save dialog with the name it proposes, then the preset dialog, then a message ([`MESSAGE_TAG`] with
-    /// `OK`; [`NEWER_TAG`] with `Yes` / `Cancel` while a newer project waits; [`DISCARD_TAG`] with `Save` /
-    /// `Discard changes` / `Cancel` while a replacement waits; [`IMPORT_TAG`] with `Yes` / `No` while an archive's files
-    /// wait; the first-import notice with `Import` / `Not now`), which so opens on top of the dialog.
-    pub fn take_overlay(&mut self) -> Option<Overlay> {
-        if let Some(name) = self.dialog.take() {
-            return Some(Overlay::SaveDialog { name });
-        }
-        if let Some(name) = self.preset_dialog.take()
-            && let Some((source, _)) = &self.preset
-        {
-            let kind = source.kind();
-            return Some(Overlay::PresetDialog { name, kind });
-        }
-        let lines = self.message.take()?;
-        let (tag, confirm, extra) = match self.waiting_for() {
-            Some(NEWER_TAG) => (NEWER_TAG, Some(("Yes", CANCEL)), None),
-            Some(IMPORT_TAG) => (IMPORT_TAG, Some(("Yes", "No")), None),
-            Some(LOCATE_TAG) => (LOCATE_TAG, Some((LOCATE, "OK")), None),
-            Some(export::RENDERED_TAG) => (
-                export::RENDERED_TAG,
-                Some((export::OPEN_TRACKS, "OK")),
-                None,
-            ),
-            #[cfg(not(target_arch = "wasm32"))]
-            Some(NOTICE_TAG) => (NOTICE_TAG, Some((IMPORT, NOT_NOW)), None),
-            // Top to bottom: `Replace files`, `Keep both`, `Cancel`.
-            Some(OVERWRITE_TAG) => (
-                OVERWRITE_TAG,
-                Some((KEEP_BOTH, CANCEL)),
-                Some(REPLACE_FILES),
-            ),
-            Some(tag) => (tag, Some((DISCARD, CANCEL)), Some(SAVE)),
-            None => (MESSAGE_TAG, None, None),
-        };
-        Some(Overlay::Message {
-            tag,
-            lines,
-            confirm: confirm.map(|(yes, no)| (yes.into(), no.into())),
-            extra: extra.map(Into::into),
-        })
-    }
-
-    /// The tag of the shown question whose answer [`Self::update`] waits for: a project from a newer version
-    /// ([`NEWER_TAG`]), a song to replace ([`DISCARD_TAG`]), a preset to write over ([`OVERWRITE_TAG`]), an
-    /// archive's files to import ([`IMPORT_TAG`]) or a render to show ([`export::RENDERED_TAG`]).
-    pub fn waiting(&self) -> Option<&'static str> {
-        self.waiting_for().filter(|_| self.message.is_none())
-    }
-
-    fn waiting_for(&self) -> Option<&'static str> {
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.import_notice == Some(import::Notice::Asked) {
-            return Some(NOTICE_TAG);
-        }
-        if self.pending.is_some() {
-            Some(NEWER_TAG)
-        } else if self.discarding.is_some() {
-            Some(DISCARD_TAG)
-        } else if self.overwrite.is_some() {
-            Some(OVERWRITE_TAG)
-        } else if self.importing.is_some() {
-            Some(IMPORT_TAG)
-        } else if self.locate_asked {
-            Some(LOCATE_TAG)
-        } else {
-            self.rendered.as_ref().map(|_| export::RENDERED_TAG)
-        }
-    }
-
-    /// Call once per frame, after the screens. Reads `Ctrl+O` / `Ctrl+S` when `shortcuts` (no Save dialog or
-    /// message is open; `Ctrl+O` asks first when the song has unsaved changes). Once `answer` comes (to the
-    /// question [`Self::waiting`] names), loads the waiting newer project, replaces the song or imports an archive's
-    /// files on yes, saves the song first on the extra choice (`Save`, see [`Self::save_then`]), and drops them on no.
-    /// Finishes requests. A save renames `song` after its file. Returns the song just opened, for the caller to replace `song` with;
-    /// [`Self::take_overlay`] then has what to show.
-    pub fn update(
-        &mut self,
-        ctx: &Context,
-        song: &mut Song,
-        shortcuts: bool,
-        answer: Option<Answer>,
-    ) -> Option<Song> {
-        self.provider.attach(ctx);
-        self.send = false;
-        if shortcuts {
-            if ctx.input_mut(|i| i.consume_shortcut(&OPEN_KEY)) {
-                self.replace(Replace::Pick);
-            }
-            // `saveProject` is whatever the keymap binds: Ctrl+S, or Cmd+S on macOS.
-            let keys = keymap::for_os(ctx.os());
-            if ctx.input_mut(|i| keys.consume_press(i, "saveProject")) {
-                self.save(song);
-            }
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        let answer = self.notice_answered(answer);
-        let mut opened = None;
-        if let Some(answer) = answer {
-            if let Some((path, bytes)) = self.pending.take() {
-                opened = (answer == Answer::Yes)
-                    .then(|| self.load(path, &bytes))
-                    .flatten();
-            } else if let Some(what) = self.discarding.take() {
-                match answer {
-                    Answer::Yes => opened = self.replace_now(what),
-                    Answer::Extra => self.save_then(song, what),
-                    Answer::No => {}
-                }
-            } else if let Some(name) = self.overwrite.take() {
-                match self.export_asked.take() {
-                    Some(asked) => self.export_answered(asked, answer),
-                    None => self.overwrite_answered(name, answer),
-                }
-            } else if let Some(entries) = self.importing.take() {
-                if answer == Answer::Yes {
-                    self.import_files(entries);
-                }
-                // A picked folder's routing that failed or was not wanted.
-                self.folder = None;
-            } else if self.locate_asked {
-                self.locate_answered(answer == Answer::Yes);
-            } else if let Some(render) = self.rendered.take() {
-                self.open_tracks = (answer == Answer::Yes).then_some(render);
-            }
-        }
-        // A project file dropped on the window opens as a picked one does (asking first with unsaved changes), once
-        // no dialog or message is open (Playground drops a file it opens a moment after the page loads). Audio files
-        // dropped are the playlist's (`ui::file_drag`).
-        let project = |f: &&eframe::egui::DroppedFile| {
-            is_project(f.path.as_deref().unwrap_or(Path::new(&f.name)))
-        };
-        if let Some(file) = ctx.input(|i| i.raw.dropped_files.iter().find(project).cloned()) {
-            self.drop_waiting = Some(file);
-        }
-        if shortcuts && let Some(file) = self.drop_waiting.take() {
-            opened = self.dropped(file).or(opened);
-        }
-        // Last, so completed requests land in this frame (the native open picker may still be pending).
-        let changes = self.library_changes;
-        opened = self.poll(song).or(opened);
-        // After all that may ask something this frame: the import's result waits for it.
-        #[cfg(not(target_arch = "wasm32"))]
-        self.import_done(ctx, shortcuts);
-        // The overlays it asks for show from the next frame on, and the pickers list what came in.
-        if opened.is_some()
-            || self.library_changes != changes
-            || self.message.is_some()
-            || self.dialog.is_some()
-            || self.preset_dialog.is_some()
-        {
-            ctx.request_repaint();
-        }
-        opened
+    let name = format!("{}.flm", stem(&path));
+    let target = dir.join(name);
+    match self.exists(&target) {
+        true => target,
+        false => path,
     }
 }
 
-/// Reads `reader` to its end, failing with [`too_large`] once it passes `max` bytes. The length a file claims is
-/// not trusted: it is 0 for `/dev/zero`, FIFOs and procfs. The web checks `Blob.size` instead.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+
 pub(crate) fn read_limited(reader: impl Read, max: u64) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     reader
@@ -1611,18 +968,10 @@ pub(crate) fn read_limited(reader: impl Read, max: u64) -> Result<Vec<u8>, Strin
     Ok(bytes)
 }
 
-/// The file in the user root the recent state goes to ([`ProjectFiles::autosave`]).
 pub(crate) const RECENT_STATE: &str = "recent.state";
-
-/// How long after the last edit the recent state is written ([`ProjectFiles::keep_recent`]).
 pub const AUTOSAVE_SECS: f64 = 1.0;
-
-/// What a [`RECENT_STATE`] file starts with: then `1` when the song had unsaved changes (else `0`), its file's path
-/// (empty for an untitled song) ended by a NUL, and the project.
 const RECENT_HEAD: &[u8] = b"HDRS1";
 
-/// A [`RECENT_STATE`] file's unsaved flag, path and project ([`RECENT_HEAD`]); `None` for any other file (an older
-/// version's, which is the project alone).
 pub(crate) fn recent_parts(state: &[u8]) -> Option<(bool, Option<PathBuf>, &[u8])> {
     let (&unsaved, rest) = state.strip_prefix(RECENT_HEAD)?.split_first()?;
     let end = rest.iter().position(|&b| b == 0)?;
@@ -1632,13 +981,9 @@ pub(crate) fn recent_parts(state: &[u8]) -> Option<(bool, Option<PathBuf>, &[u8]
     Some((unsaved == b'1', path.map(PathBuf::from), &rest[end + 1..]))
 }
 
-/// The app leaves the screen: Android's `onPause` and iOS's resign-active set it from their own threads ([`leave`]),
-/// and the next frame takes it ([`take_leaving`]) and writes the recent state at once.
 static LEAVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// The app's context, which [`leave`] wakes for that frame: egui runs one only on input.
 static APP: std::sync::OnceLock<Context> = std::sync::OnceLock::new();
 
-/// The app is leaving the screen: the next frame, which this asks for, writes the recent state at once.
 pub fn leave() {
     LEAVING.store(true, std::sync::atomic::Ordering::Release);
     if let Some(ctx) = APP.get() {
@@ -1646,28 +991,21 @@ pub fn leave() {
     }
 }
 
-/// A [`leave`] waits for its frame still.
 pub fn leaving() -> bool {
     LEAVING.load(std::sync::atomic::Ordering::Acquire)
 }
 
-/// Whether the app left the screen since the last frame ([`leave`]); `ctx` is the app's, which [`leave`] wakes.
 pub fn take_leaving(ctx: &Context) -> bool {
     APP.get_or_init(|| ctx.clone());
     LEAVING.swap(false, std::sync::atomic::Ordering::AcqRel)
 }
 
-/// Writes `bytes` to `path` whole or not at all (see [`replace_file`]): a crash or a full disk never leaves half
-/// a song.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     replace_file(path, |file| file.write_all(bytes))
 }
 
-/// Replaces `path` with what `write` puts in a new hidden temp file beside it, `.<name>.tmp`. The temp file is made
-/// new, so it is never opened through a link (one a crash left behind is removed first; removing a link removes
-/// only the link). It is synced, then renamed over `path`. On any error it is removed and `path` is left as it was.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn replace_file(
     path: &Path,
@@ -1695,8 +1033,6 @@ pub(crate) fn replace_file(
     written
 }
 
-/// `file` read whole, up to `max` bytes: one that says it is longer fails at once, and one that turns out longer
-/// fails at `max` ([`read_limited`]).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn read_file_limited(file: std::fs::File, max: u64) -> Result<Vec<u8>, String> {
     if file.metadata().is_ok_and(|m| m.len() > max) {
@@ -1705,10 +1041,8 @@ pub(crate) fn read_file_limited(file: std::fs::File, max: u64) -> Result<Vec<u8>
     read_limited(file, max)
 }
 
-/// `song` as a save writes it, titled `title` (HEAD @8 is the file name): stamped now, the Tuners' inputs off.
 fn stamped(song: &Song, title: String) -> Song {
     let mut stamped = song.clone();
-    // The plugins' states as they are now (the song holds them as added or read).
     crate::plugins::store_states(&mut stamped);
     stamped.stamp_save(&now());
     stamped.title = title;
@@ -1716,19 +1050,16 @@ fn stamped(song: &Song, title: String) -> Song {
     stamped
 }
 
-/// Now, as `META` writes it (the format names no time zone).
 fn now() -> String {
     crate::ui::main_menu::meta_time(now_secs())
 }
 
-/// Now, in seconds since 1970 as `META` counts them: local time on the web.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn now_secs() -> i64 {
     let date = web_sys::js_sys::Date::new_0();
     (date.get_time() / 1000.0 - date.get_timezone_offset() * 60.0) as i64
 }
 
-/// Now, in seconds since 1970 as `META` counts them: UTC on the desktop (std has no time zones).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn now_secs() -> i64 {
     std::time::SystemTime::now()
@@ -1736,17 +1067,14 @@ pub(crate) fn now_secs() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-/// Now, as `META` `created` has it: dashes in the time.
 fn created_now() -> String {
     now().replace(':', "-")
 }
 
-/// The detail for a file over [`MAX_FILE_BYTES`].
 pub(crate) fn too_large() -> String {
     format!("larger than {} MiB", MAX_FILE_BYTES >> 20)
 }
 
-/// Keeps the first [`MAX_NOTICES`] notices and counts the rest in one more line.
 pub(super) fn cap_notices(notices: &mut Vec<String>) {
     if notices.len() > MAX_NOTICES {
         let more = notices.len() - MAX_NOTICES;
@@ -1755,9 +1083,7 @@ pub(super) fn cap_notices(notices: &mut Vec<String>) {
     }
 }
 
-/// The [`STAND_INS`] message over `notices` (capped as load notices are), `None` without any.
 pub fn stand_ins(mut notices: Vec<String>) -> Option<Vec<String>> {
-    // Fewer than a load's notices: the summary's header and choices fit a small screen with them.
     if notices.len() > MAX_STAND_INS {
         let more = notices.len() - MAX_STAND_INS;
         notices.truncate(MAX_STAND_INS);
@@ -1770,7 +1096,6 @@ pub fn stand_ins(mut notices: Vec<String>) -> Option<Vec<String>> {
     })
 }
 
-/// The media type `Send` gives `files` (`*/*` for a mix): the share sheet offers the apps that take it.
 pub fn mime(files: &[PathBuf]) -> &'static str {
     let of = |file: &PathBuf| {
         let ext = file
@@ -1793,7 +1118,6 @@ pub fn mime(files: &[PathBuf]) -> &'static str {
     }
 }
 
-/// The kind of project file `path` names: `.flm`, `.songtmpl`, `.zip`, `.mid`, `.midi` or `.flp`, in any case.
 pub fn file_kind(path: &Path) -> Option<FileKind> {
     [
         FileKind::Song,
@@ -1806,26 +1130,22 @@ pub fn file_kind(path: &Path) -> Option<FileKind> {
     .find(|kind| accepts(path, kind.extensions()))
 }
 
-/// Whether `path` names a file [`file_kind`] knows.
 pub fn is_project(path: &Path) -> bool {
     file_kind(path).is_some()
 }
 
-/// Whether the extension of `path` is one of `accept` (no dot), in any case.
 fn accepts(path: &Path, accept: &[&str]) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|ext| accept.iter().any(|a| ext.eq_ignore_ascii_case(a)))
 }
 
-/// `accept` as an `<input type="file">` `accept` attribute: `.flm,.zip`.
 #[cfg(any(target_arch = "wasm32", test))]
 fn accept_attr(accept: &[&str]) -> String {
     let dotted: Vec<_> = accept.iter().map(|ext| format!(".{ext}")).collect();
     dotted.join(",")
 }
 
-/// `name` without a `.ext` ending, in any case.
 fn strip_ext<'a>(name: &'a str, ext: &str) -> &'a str {
     let split = name
         .len()
@@ -1837,19 +1157,15 @@ fn strip_ext<'a>(name: &'a str, ext: &str) -> &'a str {
     }
 }
 
-/// The file name without extension.
 fn stem(path: &Path) -> String {
     path.file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
 
-/// The HEAD version string, read as the song browser does: `10LF`, HEAD as the first chunk, at least 363
-/// bytes long, and the `vstr32` at 358 inside it. `None` for anything else.
 fn saved_version(bytes: &[u8]) -> Option<String> {
     let head = bytes.strip_prefix(b"10LF")?.strip_prefix(b"HEAD")?;
     let size = u32::from_le_bytes(head.get(..4)?.try_into().ok()?) as usize;
-    // A chunk's size is clamped to the bytes left.
     let payload = &head[4..];
     let payload = &payload[..size.min(payload.len())];
     if payload.len() < 363 {
@@ -1863,8 +1179,6 @@ fn saved_version(bytes: &[u8]) -> Option<String> {
     Some(String::from_utf8_lossy(version).into_owned())
 }
 
-/// Whether `version` is newer than `than`: dotted numeric compare, missing parts = 0, over the first
-/// [`MAX_VERSION_PARTS`] parts. A part counts its leading digits only (`19 G` is 19).
 fn newer(version: &str, than: &str) -> bool {
     let parts = |v: &str| -> Vec<u64> {
         v.split('.')
@@ -1889,6 +1203,206 @@ fn platform_provider() -> Box<dyn FileProvider> {
 #[cfg(target_arch = "wasm32")]
 fn platform_provider() -> Box<dyn FileProvider> {
     Box::new(web::WebFiles::default())
+}
+
+#[cfg(target_arch = "wasm32")]
+mod wasm_persist {
+    use std::path::PathBuf;
+
+    use super::{MemoryLibrary, ProjectFiles, SongLibrary};
+
+    const KEY_SONGS: &str = "honeydew_wasm_songs_v1";
+    const KEY_USER: &str = "honeydew_wasm_user_v1";
+    const MAX_ENTRY_BYTES: usize = 512 * 1024;
+
+    fn storage() -> Option<web_sys::Storage> {
+        web_sys::window()?.local_storage().ok().flatten()
+    }
+
+    fn b64_encode(data: &[u8]) -> String {
+        const TABLE: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+        let mut i = 0;
+        while i + 3 <= data.len() {
+            let n = ((data[i] as u32) << 16) | ((data[i + 1] as u32) << 8) | (data[i + 2] as u32);
+            out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+            out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+            out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
+            out.push(TABLE[(n & 0x3F) as usize] as char);
+            i += 3;
+        }
+        let rem = data.len() - i;
+        if rem == 1 {
+            let n = (data[i] as u32) << 16;
+            out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+            out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+            out.push('=');
+            out.push('=');
+        } else if rem == 2 {
+            let n = ((data[i] as u32) << 16) | ((data[i + 1] as u32) << 8);
+            out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+            out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+            out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
+            out.push('=');
+        }
+        out
+    }
+
+    fn b64_val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+
+    fn b64_decode(s: &str) -> Option<Vec<u8>> {
+        let bytes: Vec<u8> = s.bytes().filter(|&b| !b.is_ascii_whitespace()).collect();
+        if bytes.len() % 4 != 0 {
+            return None;
+        }
+        let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'=' || bytes[i + 1] == b'=' {
+                return None;
+            }
+            let a = b64_val(bytes[i])?;
+            let b = b64_val(bytes[i + 1])?;
+            out.push((a << 2) | (b >> 4));
+            if bytes[i + 2] == b'=' {
+                break;
+            }
+            let c = b64_val(bytes[i + 2])?;
+            out.push(((b & 0x0F) << 4) | (c >> 2));
+            if bytes[i + 3] == b'=' {
+                break;
+            }
+            let d = b64_val(bytes[i + 3])?;
+            out.push(((c & 0x03) << 6) | d);
+            i += 4;
+        }
+        Some(out)
+    }
+
+    fn collect_library(lib: &dyn SongLibrary) -> Vec<(String, Vec<u8>)> {
+        let mut stack = vec![None];
+        let mut items = Vec::new();
+        while let Some(folder) = stack.pop() {
+            let Ok(entries) = lib.list(folder.as_deref()) else {
+                continue;
+            };
+            for entry in entries {
+                if entry.is_folder {
+                    stack.push(Some(entry.path));
+                } else if let Ok(bytes) = lib.read(&entry.path)
+                    && bytes.len() <= MAX_ENTRY_BYTES
+                {
+                    let key = entry.path.to_string_lossy().into_owned();
+                    if !key.is_empty() {
+                        items.push((key, bytes));
+                    }
+                }
+            }
+        }
+        items
+    }
+
+    fn serialize_items(items: &[(String, Vec<u8>)]) -> String {
+        let mut out = String::new();
+        for (path, bytes) in items {
+            let enc_path = b64_encode(path.as_bytes());
+            let enc_data = b64_encode(bytes);
+            out.push_str(&enc_path);
+            out.push(':');
+            out.push_str(&enc_data);
+            out.push('\n');
+        }
+        out
+    }
+
+    fn deserialize_items(raw: &str) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut items = Vec::new();
+        for line in raw.lines() {
+            let Some((p_b64, d_b64)) = line.split_once(':') else {
+                continue;
+            };
+            let (Some(p_bytes), Some(d_bytes)) = (b64_decode(p_b64), b64_decode(d_b64)) else {
+                continue;
+            };
+            let Ok(path_str) = String::from_utf8(p_bytes) else {
+                continue;
+            };
+            if !path_str.is_empty() {
+                items.push((PathBuf::from(path_str), d_bytes));
+            }
+        }
+        items
+    }
+
+    fn ensure_parent_folders(mem: &mut MemoryLibrary, path: &PathBuf) {
+        let mut parts = Vec::new();
+        let mut cur = path.parent();
+        while let Some(p) = cur {
+            if p.as_os_str().is_empty() {
+                break;
+            }
+            parts.push(p.to_path_buf());
+            cur = p.parent();
+        }
+        for folder in parts.into_iter().rev() {
+            let _ = mem.make_folder(&folder);
+        }
+    }
+
+    pub(super) fn save_all(files: &ProjectFiles) {
+        let Some(store) = storage() else {
+            return;
+        };
+        let songs = collect_library(&*files.library);
+        let _ = store.set_item(KEY_SONGS, &serialize_items(&songs));
+        let user = collect_library(&files.user_copies);
+        let _ = store.set_item(KEY_USER, &serialize_items(&user));
+    }
+
+    pub(super) fn restore_all(files: &mut ProjectFiles) {
+        let Some(store) = storage() else {
+            return;
+        };
+        let mut restored_any = false;
+
+        if let Ok(Some(raw)) = store.get_item(KEY_SONGS) {
+            for (path, bytes) in deserialize_items(&raw) {
+                if let Some(mem) = (&mut *files.library as &mut dyn std::any::Any)
+                    .downcast_mut::<MemoryLibrary>()
+                {
+                    ensure_parent_folders(mem, &path);
+                    let _ = mem.put(path, &bytes);
+                    restored_any = true;
+                } else if let Some(name) = path.file_name().and_then(|n| n.to_str())
+                    && files.library.store(name, &bytes).is_ok()
+                {
+                    restored_any = true;
+                }
+            }
+        }
+
+        if let Ok(Some(raw)) = store.get_item(KEY_USER) {
+            for (path, bytes) in deserialize_items(&raw) {
+                ensure_parent_folders(&mut files.user_copies, &path);
+                let _ = files.user_copies.put(path, &bytes);
+                restored_any = true;
+            }
+        }
+
+        if restored_any {
+            files.library_changes += 1;
+        }
+    }
 }
 
 #[cfg(test)]
